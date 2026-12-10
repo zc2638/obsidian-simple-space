@@ -570,8 +570,8 @@ module.exports = {
   };
   const controller={
    focus(){if(!disposed)focusInput();},
-   suspend(removeTask){
-    if(removeTask&&(disposed||loading||saving||returning))return Promise.reject(new Error('待办编辑器正忙，请稍后重试。'));
+   suspend({onSuspended,discardDraft=false}={}){
+    if(onSuspended&&(disposed||loading||saving||returning))return Promise.reject(new Error('待办编辑器正忙，请稍后重试。'));
     if(disposed)return Promise.resolve();
     if(suspending)return suspending;
     returning=true;startToken++;updateControls();
@@ -580,22 +580,21 @@ module.exports = {
      if(starting)await startingDone;
      if(recorder){stopRecording();await recordingDone;}
      if(saving)await savingDone;
-     if(disposed){
-      if(removeTask)throw new Error('待办编辑器已关闭。');
-      return;
+     if(!discardDraft&&!disposed){
+      // 返回编辑器时复用原控件；仅暂停播放，移除和卸载才释放媒体源。
+      for(const player of players)player.pause();
+      if(hasDraft()&&(!journal||!await backup())){
+       const error=new Error('草稿尚未成功备份，请解决备份错误后重试。');
+       if(!journal)say(error.message);
+       throw error;
+      }
      }
-     if(removeTask){
-      await removeTask();
+     if(!onSuspended)return;
+     if(disposed)throw new Error('待办编辑器已关闭。');
+     await onSuspended();
+     if(discardDraft){
       initialized=false;
       await journal?.clear();
-      return;
-     }
-     // 返回编辑器时复用原控件；仅暂停播放，移除和卸载才释放媒体源。
-     for(const player of players)player.pause();
-     if(hasDraft()&&(!journal||!await backup())){
-      const error=new Error('草稿尚未成功备份，请解决备份错误后重试。');
-      if(!journal)say(error.message);
-      throw error;
      }
     }).finally(()=>{returning=false;suspending=null;updateControls();});
     return suspending;

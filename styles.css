@@ -53,14 +53,16 @@
 .desk-task-heading { font-size:11px;font-weight:600;color:var(--text-muted);margin-bottom:8px; }
 .desk-task-row { background:var(--hp-card-bg);border:1px solid var(--hp-border);border-radius:8px;padding:4px;margin-bottom:6px; }
 .desk-task-row .desk-note-link { padding:4px;min-height:28px; }
-.desk-task-row select { width:100%;height:24px;font-size:10px;padding:2px 4px;background:transparent;box-shadow:none;color:var(--text-muted); }
 .desk-root .desk-task-list,.desk-root .desk-task-editor { display:flex;flex:1;flex-direction:column;min-height:0; }
 .desk-root .desk-task-editor { overflow:auto;gap:8px; }
 .desk-root .desk-task-list[hidden],.desk-root .desk-task-editor[hidden] { display:none; }
 .desk-root .desk-task-editor .ws-capture-editor { flex:none; }
 .desk-root .desk-task-editor .desk-task-field { display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;color:var(--text-muted); }
+.desk-root .desk-task-editor .desk-task-field textarea { flex:none;min-height:calc(9em + 22px);line-height:1.5; }
+.desk-root .desk-task-editor.is-dragging-files textarea { outline:2px solid var(--interactive-accent);outline-offset:2px; }
 .desk-root .desk-task-editor .desk-task-title-input { box-sizing:border-box;width:100%;min-height:34px;border:1px solid var(--hp-border);border-radius:10px;background:var(--hp-card-bg);padding:6px 12px;font-size:13px; }
 .desk-root .desk-task-editor .desk-task-title-input[aria-invalid="true"] { border-color:var(--text-error); }
+.desk-root .desk-task-editor .desk-task-move { align-self:flex-start;max-width:100%;min-height:32px; }
 .desk-root .desk-task-existing { overflow-wrap:anywhere; }
 .desk-root .desk-task-details { padding:5px 4px;font-size:12px;overflow-wrap:anywhere; }
 .desk-root .desk-task-details summary { cursor:pointer;color:var(--text-muted);font-size:11px; }
@@ -298,6 +300,9 @@
 .desk-root .hp-list-meta { flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums; }
 .desk-root .desk-task-form { margin:12px 12px 0; }
 .desk-root .desk-task-editor { padding:12px 18px 16px; }
+.desk-root .hp-card-kanban[data-task-editor-open] { grid-row:span var(--desk-task-editor-rows,var(--desk-card-height));max-height:none; }
+.desk-root .hp-card-kanban[data-task-editor-open] > .hp-card-body { overflow:visible; }
+.desk-root .hp-card-kanban[data-task-editor-open] .desk-task-editor { flex:none;overflow:visible; }
 .desk-root .desk-task-editor .ws-capture-save { min-height:32px;padding:6px 16px;border-radius:9px;font-size:12px;background:#6388c9;color:white; }
 @container workspace (min-width:621px) and (max-width:960px) {
  .desk-root .desk-card { grid-column:span 6; }

@@ -24,9 +24,35 @@ async function appendQuickTask(vault,config,text){
  throw new Error('待办文件持续变化，请稍后重试');
 }
 
+function fitTaskEditor(body,editor){
+ const card=body.closest('.hp-card-kanban'),grid=card?.parentElement,win=body.ownerDocument.defaultView;
+ if(!grid||!win?.ResizeObserver)return null;
+ const rowsProperty='--desk-task-editor-rows';
+ let frame=null;
+ const fit=()=>{
+  const layout=win.getComputedStyle(grid),rowHeight=Number.parseFloat(layout.gridAutoRows);
+  if(layout.display!=='grid'||!(rowHeight>0)){card.style.removeProperty(rowsProperty);return;}
+  const gap=Number.parseFloat(layout.rowGap)||0;
+  const savedRows=Number.parseInt(card.style.getPropertyValue('--desk-card-height'),10)||1;
+  const surroundingHeight=card.getBoundingClientRect().height-body.getBoundingClientRect().height;
+  // 编辑区是自然高度，按网格行取整，让下方卡片跟随布局移动。
+  const rows=String(Math.max(savedRows,Math.ceil((editor.getBoundingClientRect().height+surroundingHeight+gap)/(rowHeight+gap))));
+  if(card.style.getPropertyValue(rowsProperty)!==rows)card.style.setProperty(rowsProperty,rows);
+ };
+ card.setAttribute('data-task-editor-open','');
+ const observer=new win.ResizeObserver(()=>{
+  if(frame===null)frame=win.requestAnimationFrame(()=>{frame=null;fit();});
+ });
+ observer.observe(editor);observer.observe(body);fit();
+ return ()=>{
+  observer.disconnect();if(frame!==null)win.cancelAnimationFrame(frame);
+  card.removeAttribute('data-task-editor-open');card.style.removeProperty(rowsProperty);
+ };
+}
+
 export const tasksCard={
  async render(body,ctx){
-  let token=0,dragged=null,saving=false,editing=false,disposed=false,controller=null,activeEdit=null;
+  let token=0,dragged=null,saving=false,editing=false,disposed=false,controller=null,activeEdit=null,restoreEditorSize=null;
   const taskConfig=taskStorageConfig(ctx.config),draftOwner=(ctx.widget?.id||'tasks')+'-task';
   const composer={editorOnly:true,taskFields:true,noun:'待办',noteHeader:TASK_HEADER,formatContent:formatTaskEntry};
   const showDoing=ctx.config.showDoing!==false;
@@ -45,17 +71,19 @@ export const tasksCard={
   const stopMedia=element=>{for(const media of element.querySelectorAll('audio,video'))media.pause();};
   const clearDetails=()=>{stopMedia(board);for(const component of components)component.unload();components.clear();};
   ctx.registerBusyGuard(()=>saving||Boolean(input.value.trim())||Boolean(activeEdit?.busy?.()));
-  ctx.registerCleanup(()=>{disposed=true;token++;clearDetails();if(activeEdit)return closeEdit(activeEdit);});
+  ctx.registerCleanup(()=>{disposed=true;token++;restoreEditorSize?.();clearDetails();if(activeEdit)return closeEdit(activeEdit);});
   const unexpectedHeader=()=>{throw new Error('待办编辑器不能创建重复标题操作');};
   function showEditor(){
    if(disposed||saving||editing||!controller||ctx.isEditing())return;
-   editing=true;stopMedia(board);list.hidden=true;editor.hidden=false;create.hidden=true;back.hidden=false;controller.focus();
+   editing=true;stopMedia(board);list.hidden=true;editor.hidden=false;create.hidden=true;back.hidden=false;
+   restoreEditorSize=fitTaskEditor(body,editor);controller.focus();
   }
-  async function openTaskEditor(task,tasks){
+  async function openTaskEditor(task,tasks,state){
    if(disposed||saving||editing||!controller||ctx.isEditing())return;
    const previousLines=tasks.filter(item=>sameTaskContent(item,task)).map(item=>item.line);
    const session={task,previousLines,element:body.createDiv({cls:'desk-task-editor'}),cleanups:[]};
    activeEdit=session;editing=true;stopMedia(board);list.hidden=true;create.hidden=true;back.hidden=false;back.disabled=true;
+   restoreEditorSize=fitTaskEditor(body,session.element);
    try{
     const fields=taskEditFields(task);
     const occurrence=previousLines.indexOf(task.line);
@@ -69,6 +97,10 @@ export const tasksCard={
       onSaved:()=>leaveEditor(session)},
      registerBusyGuard:guard=>{session.busy=guard;},registerCleanup:fn=>session.cleanups.push(fn),addHeaderAction:unexpectedHeader});
     if(disposed)return;
+    const move=session.element.createEl('select',{cls:'desk-task-move',attr:{'aria-label':'移动到'}});
+    move.createEl('option',{text:'移动到…',attr:{value:'',disabled:''}});
+    for(const [value,name] of Object.entries(labels))if(value!==state)move.createEl('option',{text:name,attr:{value}});
+    move.value='';move.onchange=()=>moveEditedTask(session,move);
     if(fields.links.length){
      const existing=session.element.createDiv({cls:'desk-task-existing desk-task-detail-content markdown-rendered'});
      existing.createDiv({cls:'ws-hint',text:'已有附件'});
@@ -87,6 +119,7 @@ export const tasksCard={
   }
   async function leaveEditor(session=null){
    if(disposed||!editing||session!==activeEdit)return;
+   restoreEditorSize?.();restoreEditorSize=null;
    if(session)await closeEdit(session);
    if(disposed)return;
    editing=false;editor.hidden=true;list.hidden=false;create.hidden=false;back.hidden=true;await refresh();
@@ -110,7 +143,7 @@ export const tasksCard={
    const {task,previousLines}=session,vault=ctx.app.vault;
    saving=true;back.disabled=true;remove.disabled=true;
    try{
-    await session.controller.suspend(async()=>{
+    await session.controller.suspend({discardDraft:true,onSuspended:async()=>{
      const file=vault.getAbstractFileByPath(task.path);
      if(!file||Array.isArray(file.children))throw new Error('原待办笔记暂时不可用。');
      let result;
@@ -122,16 +155,29 @@ export const tasksCard={
      }catch(error){
       if(result===undefined||await vault.read(file).catch(()=>null)!==result)throw error;
      }
-    });
+    }});
     await leaveEditor(session);say('已删除待办。');
    }finally{saving=false;if(!disposed){back.disabled=false;remove.disabled=false;}}
   }
+  async function writeTaskStatus(task,next){
+   const vault=ctx.app.vault,file=vault.getAbstractFileByPath(task.path);
+   if(!file||Array.isArray(file.children))throw new Error('来源笔记暂时不可用');
+   await vault.process(file,text=>changeTaskStatus(text,task,next));
+  }
+  async function moveEditedTask(session,select){
+   const next=select.value;select.value='';
+   if(disposed||activeEdit!==session||saving||back.disabled||session.deleteModal||!Object.hasOwn(labels,next))return;
+   saving=true;back.disabled=true;remove.disabled=true;select.disabled=true;
+   try{
+    await session.controller.suspend({onSuspended:()=>writeTaskStatus(session.task,next)});
+    await leaveEditor(session);say('');
+   }catch(error){session.element.querySelector('.ws-capture-status')?.setText('移动失败：'+error.message);}
+   finally{saving=false;if(!disposed){back.disabled=false;remove.disabled=false;select.disabled=false;}}
+  }
   const change=async(task,next)=>{
    if(saving)return;saving=true;
-   try{
-    const file=ctx.app.vault.getAbstractFileByPath(task.path);if(!file)throw new Error('来源笔记暂时不可用');
-    await ctx.app.vault.process(file,text=>changeTaskStatus(text,task,next));say('');await refresh();
-   }catch(error){say(error.message);}finally{saving=false;}
+   try{await writeTaskStatus(task,next);say('');await refresh();}
+   catch(error){say(error.message);}finally{saving=false;}
   };
   const refresh=async()=>{
    const generation=++token;
@@ -149,10 +195,7 @@ export const tasksCard={
       const row=column.createDiv({cls:'desk-task-row'});row.draggable=!ctx.isEditing();
       row.ondragstart=event=>{if(ctx.isEditing()||event.target?.closest?.('details')){event.preventDefault();return;}dragged=task;event.dataTransfer?.setData('text/plain','任务');};
       row.ondragend=()=>{dragged=null;};
-      const title=row.createEl('button',{cls:'desk-note-link',text:task.text,attr:{type:'button',title:'编辑待办'}});title.onclick=()=>openTaskEditor(task,tasks);
-      const select=row.createEl('select',{attr:{'aria-label':`任务状态：${task.text}`}});
-      for(const [value,name] of Object.entries(labels))select.createEl('option',{text:name,attr:{value}});
-      select.value=state;select.onchange=async()=>{select.disabled=true;await change(task,select.value);if(ctx.isAlive())select.disabled=false;};
+      const title=row.createEl('button',{cls:'desk-note-link',text:task.text,attr:{type:'button',title:'编辑待办'}});title.onclick=()=>openTaskEditor(task,tasks,state);
       if(task.detail){
        const detail=row.createEl('details',{cls:'desk-task-details'});detail.createEl('summary',{text:'查看详情与附件'});
        const content=detail.createDiv({cls:'desk-task-detail-content markdown-rendered'});let rendered=false;

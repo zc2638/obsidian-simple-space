@@ -81,13 +81,21 @@ test('待办关闭进行中后两列展示、不漏历史任务，恢复开关�
  let columns=host().querySelectorAll('.desk-task-column');assert.equal(columns.length,2);
  assert.match(columns[0].querySelector('.desk-task-heading').textContent,/待办 3/);assert.match(columns[1].querySelector('.desk-task-heading').textContent,/完成 1/);
  assert.equal(host().querySelector('.desk-task-board').style.getPropertyValue('--desk-task-columns'),'2');
- for(const select of host().querySelectorAll('.desk-task-row select'))assert.deepEqual([...select.options].map(o=>o.value),['todo','done']);
+ assert.equal(host().querySelectorAll('.desk-task-row select').length,0);
  assert.equal(file.content,original);
  await configure(true);
  columns=host().querySelectorAll('.desk-task-column');assert.equal(columns.length,3);assert.match(columns[1].querySelector('.desk-task-heading').textContent,/进行中 2/);assert.equal(file.content,original);
  await configure(false);
- const select=host().querySelector('select[aria-label="任务状态：进行中乙"]');select.value='done';await select.onchange();await flush();
+ await [...host().querySelectorAll('.desk-task-row button')].find(button=>button.textContent==='进行中乙').onclick();
+ const select=host().querySelector('select[aria-label="移动到"]');
+ assert.ok(select);assert.deepEqual([...select.options].map(o=>o.value),['','done']);
+ const description=host().querySelector('.desk-task-editor:not([hidden]) textarea');
+ description.value='移动前的未保存描述';await description.oninput();
+ select.value='done';await select.onchange();
  assert.equal(file.content,original.replace('- [ ] 进行中乙 <!-- desk:doing -->','- [x] 进行中乙'));
+ const moved=[...host().querySelectorAll('[data-state="done"] .desk-task-row button')].find(button=>button.textContent==='进行中乙');
+ assert.ok(moved);await moved.onclick();
+ assert.equal(host().querySelector('.desk-task-editor:not([hidden]) textarea').value,'移动前的未保存描述');
 });
 
 test('工作台正常浏览隐藏编辑工具栏，并可从原生标题操作进入编辑',async t=>{
@@ -219,7 +227,11 @@ test('待办创建上传视频和文件，默认单文件保存且详情可以�
  const row=[...host.body.querySelectorAll('.desk-task-row')].find(row=>row.textContent.includes('修复登录'));assert.ok(row);
  const detail=row.querySelector('details');assert.ok(detail,'多媒体任务提供展开详情');detail.open=true;await detail.ontoggle();
  assert.match(f.app.renderedDetails.text,/录屏.webm/);assert.equal(f.app.renderedDetails.source,'Simple Space/待办任务/待办任务.md');
- const select=row.querySelector('select');select.value='done';await select.onchange();
+ assert.equal(row.querySelectorAll('select').length,0);
+ await row.querySelector('button').onclick();
+ const select=host.body.querySelector('select[aria-label="移动到"]');
+ assert.deepEqual([...select.options].map(option=>option.value),['','doing','done']);
+ select.value='done';await select.onchange();
  assert.match(note.content,/- \[x\] 修复登录/);assert.match(note.content,/录屏.webm/);
 });
 
@@ -277,6 +289,42 @@ test('返回看板和重开后能恢复待办编辑草稿，独立于新建待�
  await host.body.querySelector('.desk-task-row button').onclick();
  editor=host.body.querySelector('.desk-task-editor:not([hidden])');
  assert.equal(editor.querySelector('input[required]').value,'草稿标题');
+});
+
+test('编辑期随描述框临时增加卡片占用行数，保存和返回后恢复布局设定',async t=>{
+ const f=await fixture(t),path='Simple Space/待办任务/待办任务.md';
+ const note=await f.app.vault.create(path,'- [ ] 编写记录\n');
+ const view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks'),host=view.hosts.get(card.id);
+ Object.assign(view.grid.style,{display:'grid',gridAutoRows:'36px',rowGap:'16px'});
+ let panelHeight=200,notify,disconnected=0;
+ f.window.ResizeObserver=class{
+  constructor(callback){notify=callback;}
+  observe(){}
+  disconnect(){disconnected++;}
+ };
+ const rect=height=>new f.window.DOMRect(0,0,400,height);
+ host.el.getBoundingClientRect=()=>rect(296);
+ host.body.getBoundingClientRect=()=>rect(240);
+ const originalRect=f.window.HTMLElement.prototype.getBoundingClientRect;
+ f.window.HTMLElement.prototype.getBoundingClientRect=function(){
+  return this.classList.contains('desk-task-editor')?rect(panelHeight):originalRect.call(this);
+ };
+ t.after(()=>{f.window.HTMLElement.prototype.getBoundingClientRect=originalRect;});
+ const temporaryRows=()=>host.el.style.getPropertyValue('--desk-task-editor-rows');
+ const storedHeight=()=>f.plugin.store.document.cards.find(item=>item.id===card.id).h;
+ assert.equal(temporaryRows(),'');
+ await host.body.querySelector('.desk-task-row button').onclick();
+ assert.equal(temporaryRows(),String(card.h));
+ panelHeight=350;notify();await flush();
+ assert.equal(temporaryRows(),'9');assert.equal(storedHeight(),card.h);
+ const editor=host.body.querySelector('.desk-task-editor:not([hidden])');
+ editor.querySelector('textarea').value='增加说明';await editor.querySelector('.ws-capture-save').onclick();
+ assert.match(note.content,/增加说明/);
+ assert.equal(temporaryRows(),'');assert.equal(storedHeight(),card.h);assert.equal(disconnected,1);
+ host.header.querySelector('[aria-label="创建待办"]').click();
+ assert.equal(temporaryRows(),'9');
+ await host.header.querySelector('[aria-label="返回待办列表"]').onclick();
+ assert.equal(temporaryRows(),'');assert.equal(storedHeight(),card.h);assert.equal(disconnected,2);
 });
 
 test('待办编辑写入后收到错误时，重试识别已提交的更新与附件',async t=>{

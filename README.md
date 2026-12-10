@@ -37,6 +37,10 @@ Storage can be split by year, quarter, month, day, or kept in a single file. Opt
 
 Tasks require a title and accept an optional description. Select a task title on the board to edit it and add attachments. Saving updates the task in its original note, preserves its status, and files new attachments with that note. Tasks use standard Markdown checkboxes. In-progress tasks use an additional `<!-- desk:doing -->` marker. Changing task status updates the original checkbox line while preserving details and attachment links.
 
+On desktop, drag the bottom corner of the description field to resize it and expand the card while editing. The card returns to its configured layout height when you return to the board. You can also drop files directly into the description field to attach them to the task.
+
+Drag a task to another column, or open the task and select a destination under **移动到** to change its status.
+
 To delete a task, open it on the board, select **删除**, and confirm. This removes the task, its description, and its attachment links from the original note. Attachment files stay in the vault.
 
 Microphone access is requested when recording starts. You can also upload existing audio, video, and system screen recordings. The plugin does not directly record the screen. Pending text and media are backed up on the current device using IndexedDB, including recoverable recording chunks. This reduces loss after an unexpected close, but recovery depends on browser storage availability and successfully persisted chunks. Device drafts are not synced as vault files.
