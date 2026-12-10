@@ -130,7 +130,7 @@ test('保存待办期间继续输入的下一条内容不会被成功回调清�
  let release,started;const began=new Promise(resolve=>{started=resolve;});const gate=new Promise(resolve=>{release=resolve;});
  const f=await fixture(t,{beforeCreate:async path=>{if(path==='Simple Space/待办任务/待办任务.md'){started();await gate;}}});
  await f.plugin.openWorkspace();await flush();
- const input=f.doc.querySelector('input[aria-label="新任务"]'),form=input.closest('form');
+ const input=f.doc.querySelector('input[aria-label="新任务标题"]'),form=input.closest('form');
  input.value='第一条';form.dispatchEvent(new f.window.Event('submit',{cancelable:true}));await began;
  input.value='第二条';release();await flush();
  assert.match(f.files.get('Simple Space/待办任务/待办任务.md').content,/- \[ \] 第一条\n/);assert.equal(input.value,'第二条');
@@ -205,8 +205,9 @@ test('待办创建上传视频和文件，默认单文件保存且详情可以�
  const f=await fixture(t);const view=await f.plugin.openWorkspace();await flush();
  const task=f.plugin.store.document.cards.find(card=>card.type==='tasks'),host=view.hosts.get(task.id);
  const create=host.header.querySelector('[aria-label="创建待办"]');assert.ok(create,'提供待办创建入口');create.click();await flush();
- const input=host.body.querySelector('textarea[aria-label="待办内容"]');assert.ok(input);assert.equal(input.closest('.desk-task-editor').hidden,false);
- input.value='修复登录\n检查视频中的复现过程';input.dispatchEvent(new f.window.Event('input'));
+ const title=host.body.querySelector('input[aria-label="标题（必填）"]'),input=host.body.querySelector('textarea[aria-label="描述（选填）"]');
+ assert.ok(title?.required);assert.ok(input);assert.equal(input.closest('.desk-task-editor').hidden,false);
+ title.value='修复登录';input.value='检查视频中的复现过程';await input.oninput();
  const picker=host.body.querySelector('input[type="file"]');assert.ok(picker);
  Object.defineProperty(picker,'files',{configurable:true,value:[new f.window.File(['screen-bytes'],'录屏.webm',{type:'video/webm'}),new f.window.File(['log-bytes'],'日志.txt',{type:'text/plain'})]});
  await picker.onchange();
@@ -222,11 +223,142 @@ test('待办创建上传视频和文件，默认单文件保存且详情可以�
  assert.match(note.content,/- \[x\] 修复登录/);assert.match(note.content,/录屏.webm/);
 });
 
+test('新建待办拒绝空白标题，只有标题也能直接保存',async t=>{
+ const f=await fixture(t),view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks'),host=view.hosts.get(card.id);
+ host.header.querySelector('[aria-label="创建待办"]').click();
+ const title=host.body.querySelector('input[aria-label="标题（必填）"]'),description=host.body.querySelector('textarea[aria-label="描述（选填）"]'),save=host.body.querySelector('.ws-capture-save');
+ assert.ok(title?.required);assert.equal(description.required,false);
+ title.value='   ';description.value='有描述也需要标题';
+ const picker=host.body.querySelector('input[type="file"]');
+ Object.defineProperty(picker,'files',{value:[new f.window.File(['bytes'],'无标题.png',{type:'image/png'})]});await picker.onchange();
+ await save.onclick();assert.match(host.body.querySelector('.ws-capture-status').textContent,/标题/);
+ assert.equal(f.files.has('Simple Space/待办任务/待办任务.md'),false);
+ assert.equal([...f.files.values()].some(file=>file.extension==='png'),false);
+ await host.body.querySelector('[aria-label="移除 无标题.png"]').onclick();
+ title.value='只填标题';description.value='';await save.onclick();
+ assert.match(f.files.get('Simple Space/待办任务/待办任务.md').content,/- \[ \] 只填标题\n$/);
+});
+
+test('点击旧待办在工作台编辑，补图归到原续卷并保留原状态及附件',async t=>{
+ const f=await fixture(t),path='Simple Space/待办任务/待办任务-002.md';
+ const file=await f.app.vault.create(path,'原笔记\r\n- [x] 原标题\r\n  原描述\r\n  ![[附件/旧图.png]]\r\n\r\n- [ ] 其他任务\r\n');
+ const view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks'),host=view.hosts.get(card.id);
+ await [...host.body.querySelectorAll('.desk-task-row button')].find(button=>button.textContent==='原标题').onclick();
+ const editor=host.body.querySelector('.desk-task-editor:not([hidden])');
+ assert.ok(editor,'点击标题在工作台显示现有待办编辑页');assert.equal(f.app.opened,undefined);
+ const title=editor.querySelector('input[aria-label="标题（必填）"]'),description=editor.querySelector('textarea[aria-label="描述（选填）"]');
+ assert.equal(title.value,'原标题');assert.equal(description.value,'原描述');
+ assert.match(editor.textContent,/旧图.png/);
+ title.value='新标题';description.value='';
+ const picker=editor.querySelector('input[type="file"]');
+ Object.defineProperty(picker,'files',{value:[new f.window.File(['image-bytes'],'补图.png',{type:'image/png'})]});await picker.onchange();
+ await editor.querySelector('.ws-capture-save').onclick();
+ assert.match(file.content,/- \[x\] 新标题[^\r\n]*\r\n  !\[\[附件\/旧图.png\]\]\r\n  !\[\[Simple Space\/待办任务\/附件\/待办任务-002\/.*补图.png/);
+ assert.match(file.content,/\r\n\r\n- \[ \] 其他任务\r\n$/);
+ assert.equal(f.app.vault.getMarkdownFiles().length,1);assert.equal(host.body.querySelector('.desk-task-editor:not([hidden])'),null);
+ assert.equal([...f.files.values()].find(item=>item.path.endsWith('补图.png')).bytes.byteLength,11);
+});
+
+test('返回看板和重开后能恢复待办编辑草稿，独立于新建待办草稿',async t=>{
+ const f=await fixture(t),path='Simple Space/待办任务/待办任务.md';
+ const note=await f.app.vault.create(path,'- [ ] 旧待办\n');
+ const view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks');
+ let host=view.hosts.get(card.id);
+ await host.body.querySelector('.desk-task-row button').onclick();
+ let editor=host.body.querySelector('.desk-task-editor:not([hidden])');
+ assert.ok(editor);
+ const title=editor.querySelector('input[aria-label="标题（必填）"]');title.value='草稿标题';await title.oninput();
+ await host.header.querySelector('[aria-label="返回待办列表"]').onclick();
+ assert.equal(note.content,'- [ ] 旧待办\n');
+ await view.onClose();await view.onOpen();host=view.hosts.get(card.id);
+ host.header.querySelector('[aria-label="创建待办"]').click();
+ assert.equal(host.body.querySelector('.desk-task-editor:not([hidden]) input[required]').value,'');
+ await host.header.querySelector('[aria-label="返回待办列表"]').onclick();
+ await host.body.querySelector('.desk-task-row button').onclick();
+ editor=host.body.querySelector('.desk-task-editor:not([hidden])');
+ assert.equal(editor.querySelector('input[required]').value,'草稿标题');
+});
+
+test('待办编辑写入后收到错误时，重试识别已提交的更新与附件',async t=>{
+ const f=await fixture(t),path='Simple Space/待办任务/待办任务.md';
+ const note=await f.app.vault.create(path,'- [ ] 原标题\n');
+ const view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks'),host=view.hosts.get(card.id);
+ await host.body.querySelector('.desk-task-row button').onclick();
+ const editor=host.body.querySelector('.desk-task-editor:not([hidden])');
+ editor.querySelector('input[required]').value='改后的标题';
+ const picker=editor.querySelector('input[type="file"]');
+ Object.defineProperty(picker,'files',{value:[new f.window.File(['image'],'有图.png',{type:'image/png'})]});await picker.onchange();
+ const process=f.app.vault.process.bind(f.app.vault);
+ let writes=0;
+ f.app.vault.process=async(file,update)=>{await process(file,update);if(file===note&&++writes===1)throw Error('写入完成后连接中断');};
+ const save=editor.querySelector('.ws-capture-save');
+ await save.onclick();assert.match(editor.querySelector('.ws-capture-status').textContent,/连接中断/);
+ const recorded=note.content;
+ await save.onclick();
+ assert.equal(writes,1);assert.equal(note.content,recorded);
+ assert.match(recorded,/- \[ \] 改后的标题/);assert.equal([...f.files.values()].filter(file=>file.extension==='png').length,1);
+ assert.equal(host.body.querySelector('.desk-task-editor:not([hidden])'),null);
+});
+
+test('待办删除可取消，确认后从原分卷移除任务并保留附件文件',async t=>{
+ const f=await fixture(t),path='Simple Space/待办任务/待办任务-002.md',image='Simple Space/待办任务/附件/待办任务-002/图.png';
+ const original='- [x] 删除这个\r\n  内容\r\n  ![['+image+']]\r\n\r\n- [ ] 保留这个\r\n';
+ const file=await f.app.vault.create(path,original),attachment=await f.app.vault.createBinary(image,new Uint8Array([1,2]).buffer);
+ const view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks'),host=view.hosts.get(card.id);
+ const remove=host.header.querySelector('[aria-label="删除待办"]');
+ assert.ok(remove,'既有待办的编辑页提供删除入口');assert.equal(remove.hidden,true);
+ const row=Array.from(host.body.querySelectorAll('.desk-task-row button')).find(button=>button.textContent==='删除这个');await row.onclick();
+ assert.equal(remove.hidden,false);remove.click();
+ assert.match(f.doc.querySelector('.desk-modal .modal-content').textContent,/删除这个/);
+ assert.equal(file.content,original);
+ const modalButton=text=>[...f.doc.querySelectorAll('.desk-modal .modal-content button')].find(button=>button.textContent===text);
+ modalButton('取消').click();assert.equal(file.content,original);assert.ok(host.body.querySelector('.desk-task-editor:not([hidden])'));
+ const title=host.body.querySelector('.desk-task-editor:not([hidden]) input[required]');title.value='未保存的编辑';await title.oninput();
+ remove.click();modalButton('确认删除').click();
+ for(let attempt=0;f.doc.querySelector('.desk-modal .modal-content')&&attempt<25;attempt++)await flush();
+ assert.equal(f.doc.querySelector('.desk-modal .modal-content'),null);
+ assert.equal(file.content,'\r\n- [ ] 保留这个\r\n');assert.equal(f.files.get(image),attachment);
+ assert.equal(remove.hidden,true);assert.match(host.body.querySelector('.desk-task-board').textContent,/保留这个/);
+ assert.doesNotMatch(host.body.querySelector('.desk-task-board').textContent,/删除这个/);
+ await f.app.vault.process(file,text=>original+text);await view.hosts.get(card.id).refreshers[0]();
+ await Array.from(host.body.querySelectorAll('.desk-task-row button')).find(button=>button.textContent==='删除这个').onclick();
+ assert.equal(host.body.querySelector('.desk-task-editor:not([hidden]) input[required]').value,'删除这个');
+});
+
+test('删除确认期间待办被同步修改时，保留原文件和当前待办草稿并显示错误',async t=>{
+ const f=await fixture(t),path='Simple Space/待办任务/待办任务.md',note=await f.app.vault.create(path,'- [ ] 目标\n  原描述\n');
+ const view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks'),host=view.hosts.get(card.id);
+ await host.body.querySelector('.desk-task-row button').onclick();
+ const editor=host.body.querySelector('.desk-task-editor:not([hidden])');const title=editor.querySelector('input[required]');
+ title.value='待保存标题';await title.oninput();
+ const remove=host.header.querySelector('[aria-label="删除待办"]');assert.ok(remove);remove.click();
+ await f.app.vault.process(note,text=>text.replace('原描述','同步后的描述'));
+ [...f.doc.querySelectorAll('.desk-modal .modal-content button')].find(button=>button.textContent==='确认删除').click();
+ for(let attempt=0;!f.doc.querySelector('.desk-inline-error')?.textContent&&attempt<25;attempt++)await flush();
+ assert.match(f.doc.querySelector('.desk-inline-error').textContent,/已被修改/);
+ assert.equal(note.content,'- [ ] 目标\n  同步后的描述\n');assert.equal(title.value,'待保存标题');
+});
+
+test('删除已经写入但收到错误时，剩余同名待办不会被再次删除',async t=>{
+ const f=await fixture(t),path='Simple Space/待办任务/待办任务.md',entry='- [ ] 同名\n';
+ const note=await f.app.vault.create(path,entry+entry);
+ const view=await f.plugin.openWorkspace(),card=f.plugin.store.document.cards.find(item=>item.type==='tasks'),host=view.hosts.get(card.id);
+ const process=f.app.vault.process.bind(f.app.vault);let writes=0;
+ f.app.vault.process=async(file,update)=>{await process(file,update);if(file===note&&++writes===1)throw Error('删除已写入但响应中断');};
+ await host.body.querySelector('.desk-task-row button').onclick();
+ host.header.querySelector('[aria-label="删除待办"]').click();
+ [...f.doc.querySelectorAll('.desk-modal button')].find(button=>button.textContent==='确认删除').click();
+ for(let attempt=0;f.doc.querySelector('.desk-modal')&&attempt<25;attempt++)await flush();
+ assert.equal(f.doc.querySelector('.desk-modal'),null);
+ assert.equal(writes,1);assert.equal(note.content,entry);
+ assert.equal(host.body.querySelectorAll('.desk-task-row').length,1);
+});
+
 test('待办返回看板保留未保存草稿，来源修改受保护，重新创建继续编辑',async t=>{
  const f=await fixture(t);const view=await f.plugin.openWorkspace();await flush();
  const task=f.plugin.store.document.cards.find(card=>card.type==='tasks'),host=view.hosts.get(task.id);
  host.header.querySelector('[aria-label="创建待办"]').click();await flush();
- const input=host.body.querySelector('textarea[aria-label="待办内容"]');input.value='未保存的多媒体任务';input.dispatchEvent(new f.window.Event('input'));await flush();
+ const input=host.body.querySelector('.desk-task-editor input[required]');input.value='未保存的多媒体任务';input.dispatchEvent(new f.window.Event('input'));await flush();
  await host.header.querySelector('[aria-label="返回待办列表"]').onclick();
  assert.equal(host.body.querySelector('.desk-task-editor').hidden,true);
  await assert.rejects(f.plugin.saveCard({...task,config:{...task.config,noteFolder:'新待办'}}),/先保存/);
@@ -246,7 +378,7 @@ test('待办录音返回时等待最终片段，重新创建后可保存音频�
  };
  const view=await f.plugin.openWorkspace();const task=f.plugin.store.document.cards.find(card=>card.type==='tasks'),host=view.hosts.get(task.id);
  host.header.querySelector('[aria-label="创建待办"]').click();
- host.body.querySelector('textarea').value='语音任务';
+ host.body.querySelector('.desk-task-editor input[required]').value='语音任务';
  await host.body.querySelector('[aria-label="开始录音"]').onclick();
  await host.header.querySelector('[aria-label="返回待办列表"]').onclick();assert.equal(stopped,true);
  host.header.querySelector('[aria-label="创建待办"]').click();assert.ok(host.body.querySelector('audio'));
@@ -268,11 +400,11 @@ test('快速文字待办按大小续卷，所有卷中的任务继续汇总展�
 test('关闭再打开工作台恢复待办视频草稿，恢复期间不提前创建正式文件',async t=>{
  const f=await fixture(t);const view=await f.plugin.openWorkspace();const task=f.plugin.store.document.cards.find(card=>card.type==='tasks');
  let host=view.hosts.get(task.id);host.header.querySelector('[aria-label="创建待办"]').click();
- const input=host.body.querySelector('textarea');input.value='稍后处理的录屏';await input.oninput();
+ const input=host.body.querySelector('.desk-task-editor input[required]');input.value='稍后处理的录屏';await input.oninput();
  const picker=host.body.querySelector('input[type="file"]');Object.defineProperty(picker,'files',{value:[new f.window.File(['restore-video-bytes'],'待恢复.mp4',{type:'video/mp4'})]});await picker.onchange();
  assert.deepEqual([...f.files.keys()].sort(),['Simple Space','Simple Space/workspace.json']);await view.onClose();await view.onOpen();
  host=view.hosts.get(task.id);host.header.querySelector('[aria-label="创建待办"]').click();
- assert.equal(host.body.querySelector('textarea').value,'稍后处理的录屏');assert.ok(host.body.querySelector('video'));assert.deepEqual([...f.files.keys()].sort(),['Simple Space','Simple Space/workspace.json']);
+ assert.equal(host.body.querySelector('.desk-task-editor input[required]').value,'稍后处理的录屏');assert.ok(host.body.querySelector('video'));assert.deepEqual([...f.files.keys()].sort(),['Simple Space','Simple Space/workspace.json']);
  await host.body.querySelector('.ws-capture-save').onclick();
  assert.match(f.files.get('Simple Space/待办任务/待办任务.md').content,/稍后处理的录屏/);
  const video=[...f.files.values()].find(file=>file.extension==='mp4');assert.ok(video);assert.equal(video.bytes.byteLength,'restore-video-bytes'.length);
@@ -283,7 +415,7 @@ test('待办草稿备份失败时返回仍保留编辑器和错误提示',async 
  host.header.querySelector('[aria-label="创建待办"]').click();
  const write=f.plugin.drafts.write.bind(f.plugin.drafts);f.plugin.drafts.write=async()=>{throw Error('磁盘暂不可写');};
  try{
-  const input=host.body.querySelector('textarea');input.value='不能隐藏的未备份任务';await input.oninput();
+  const input=host.body.querySelector('.desk-task-editor input[required]');input.value='不能隐藏的未备份任务';await input.oninput();
   await host.header.querySelector('[aria-label="返回待办列表"]').onclick();
   assert.equal(host.body.querySelector('.desk-task-editor').hidden,false);
   assert.equal(input.value,'不能隐藏的未备份任务');assert.match(host.body.querySelector('.ws-capture-status').textContent,/备份|保存|磁盘/);

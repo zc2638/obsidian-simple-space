@@ -1,6 +1,6 @@
 {
   "name": "simple-space",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Create a customizable workspace with quick capture, tasks, shortcuts, recent notes, and statistics.",

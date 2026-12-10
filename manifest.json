@@ -1,7 +1,7 @@
 {
   "id": "simple-space",
   "name": "Simple Space",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minAppVersion": "1.8.7",
   "description": "Create a customizable workspace with quick capture, tasks, shortcuts, recent notes, and statistics.",
   "author": "zc",

@@ -13,8 +13,8 @@ test('待办保存配置默认单文件并保留旧文件路径和显式时间�
 });
 
 test('多媒体任务保留标准复选框，说明和附件缩进且标记不出现在标题',()=>{
- const value=formatTaskEntry({text:'修复登录\n先检查回调\n\n再重新验证',links:['![[待办/附件/待办/复现.mp4]]','[[待办/附件/待办/日志.txt]]'],markers:'<!-- workspace-capture:submission-1 -->'});
+ const value=formatTaskEntry({title:'修复登录',description:'先检查回调\n\n再重新验证',links:['![[待办/附件/待办/复现.mp4]]','[[待办/附件/待办/日志.txt]]'],markers:'<!-- workspace-capture:submission-1 -->'});
  assert.equal(value,'\n<!-- workspace-capture:submission-1 -->\n- [ ] 修复登录\n  先检查回调\n  \n  再重新验证\n  ![[待办/附件/待办/复现.mp4]]\n  [[待办/附件/待办/日志.txt]]\n');
- assert.equal(formatTaskEntry({text:'文字任务'}),'\n- [ ] 文字任务\n');
- assert.match(formatTaskEntry({links:['![[语音.webm]]']}),/- \[ \] 附件待办\n  !\[\[语音.webm\]\]/);
+ assert.equal(formatTaskEntry({title:'文字任务'}),'\n- [ ] 文字任务\n');
+ assert.throws(()=>formatTaskEntry({title:'  ',links:['![[语音.webm]]']}),/标题/);
 });

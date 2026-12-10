@@ -57,6 +57,11 @@
 .desk-root .desk-task-list,.desk-root .desk-task-editor { display:flex;flex:1;flex-direction:column;min-height:0; }
 .desk-root .desk-task-editor { overflow:auto;gap:8px; }
 .desk-root .desk-task-list[hidden],.desk-root .desk-task-editor[hidden] { display:none; }
+.desk-root .desk-task-editor .ws-capture-editor { flex:none; }
+.desk-root .desk-task-editor .desk-task-field { display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;color:var(--text-muted); }
+.desk-root .desk-task-editor .desk-task-title-input { box-sizing:border-box;width:100%;min-height:34px;border:1px solid var(--hp-border);border-radius:10px;background:var(--hp-card-bg);padding:6px 12px;font-size:13px; }
+.desk-root .desk-task-editor .desk-task-title-input[aria-invalid="true"] { border-color:var(--text-error); }
+.desk-root .desk-task-existing { overflow-wrap:anywhere; }
 .desk-root .desk-task-details { padding:5px 4px;font-size:12px;overflow-wrap:anywhere; }
 .desk-root .desk-task-details summary { cursor:pointer;color:var(--text-muted);font-size:11px; }
 .desk-root .desk-task-detail-content { padding-top:6px; }
@@ -252,6 +257,7 @@
  .desk-root .ws-welcome-quote { flex-direction:column;gap:3px; }
  .desk-root .hp-card-workspace-capture .hp-card-body { min-height:190px;box-sizing:border-box; }
  .desk-root .ws-capture-editor textarea { font-size:16px;min-height:76px; }
+ .desk-root .desk-task-editor .desk-task-title-input { min-height:40px;font-size:16px; }
  .desk-root .hp-card-workspace-capture button,.desk-root .ws-calendar-footer button { min-height:40px; }
  .desk-root .ws-capture-actions .ws-capture-action { width:32px;height:40px;min-height:40px; }
  .desk-root .hp-kanban { display:grid;grid-template-columns:1fr;overflow:visible; }

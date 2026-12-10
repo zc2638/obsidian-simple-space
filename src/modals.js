@@ -40,6 +40,23 @@ function preview(parent, document) {
  for(const card of document.cards) el(list,'li',`${CARD_DEFINITIONS[card.type].name} · ${card.title || '未命名'} · ${card.w} × ${card.h}`);
 }
 
+export class DeleteTaskModal extends DeskModal {
+ constructor(app,title,path,remove) { super(app); this.taskTitle=title; this.path=path; this.removeTask=remove; }
+ onOpen() {
+  this.prepare('删除待办');
+  el(this.contentEl,'p',`删除「${this.taskTitle||'未命名待办'}」及其描述、附件引用和当前编辑草稿？`);
+  el(this.contentEl,'p',this.path);
+  el(this.contentEl,'p','附件文件会保留在仓库中。');
+  const actions=el(this.contentEl,'div',undefined,{class:'desk-modal-actions'});
+  const cancel=action(actions,'取消',()=>this.close());
+  action(actions,'确认删除',()=>this.run(async()=>{
+   await this.removeTask();
+   if(this.modalEl.isConnected)this.close();
+  })).classList.add('mod-warning');
+  cancel.focus();
+ }
+}
+
 export class CardSettingsModal extends DeskModal {
  constructor(app, plugin, card = null) { super(app,plugin); this.existing = Boolean(card); this.card = card ? copy(card) : createCard('welcome'); }
  onOpen() {
@@ -95,6 +112,7 @@ export class CardSettingsModal extends DeskModal {
     }});
     if(config.saveMode==='single') el(this.configEl,'p',`单文件名：${(tasks?config.inboxPath:config.notePath).split('/').pop()}（位于保存目录下）`);
     el(this.configEl,'p',`笔记和附件统一放在保存目录下，可填写 . 使用仓库根目录。附件自动存放于保存目录/附件/<笔记文件名去.md>/，随续卷对应；原有${tasks?'待办':'灵感'}笔记自动纳入历史。`);
+    if(tasks)el(this.configEl,'p','编辑已有待办时，新附件保存在原笔记旁的附件子目录。');
     control(this.configEl,'按文件大小自动续卷',config.splitBySize,{type:'checkbox',onChange:value=>{config.splitBySize=value;this.renderConfig();}});
     if(config.splitBySize) {
      const size=field('maxFileSizeKB','单文件上限（KB）',{type:'number'});size.min='1';size.max='1048576';size.step='1';

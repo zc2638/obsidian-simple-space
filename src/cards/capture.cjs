@@ -196,6 +196,7 @@ module.exports = {
   const win=body.ownerDocument.defaultView,vault=ctx.app.vault;
   const config=captureFiles.normalizeCaptureConfig(ctx.config),recentCache=new Map();
   const composer=ctx.composer||{},editorOnly=!!composer.editorOnly,noun=composer.noun||'灵感',noteHeader=composer.noteHeader??captureFiles.NOTE_HEADER;
+  const edit=composer.editTask,initial=edit?.fields;
   let attachments=[],saving=false,disposed=false,starting=false,stopping=false,loading=true,initialized=false,returning=false,mode=editorOnly?'editor':'recent',recentToken=0,hasRecent=false;
   let finishInitialization;
   const initializationDone=new Promise(resolve=>{finishInitialization=resolve;});
@@ -208,7 +209,14 @@ module.exports = {
   const createLabel=create?.createSpan({text:'创建'});
   const recent=body.createDiv({cls:'ws-capture-recent',attr:{'aria-label':'最近灵感'}});recent.hidden=editorOnly;
   const editor=body.createDiv({cls:'ws-capture-editor'});editor.hidden=!editorOnly;
-  const input=editor.createEl('textarea',{attr:{placeholder:editorOnly?'写下待办或粘贴链接，也可拖入图片、文件、音频、视频…':'写下想法或粘贴链接，也可拖入图片、文件、音频…','aria-label':noun+'内容',rows:'3'}});
+  const field=(label)=>{
+   const container=editor.createEl('label',{cls:'desk-task-field'});container.createSpan({text:label});return container;
+  };
+  const taskTitle=composer.taskFields?field('标题（必填）').createEl('input',{cls:'desk-task-title-input',attr:{type:'text',required:'','aria-label':'标题（必填）'}}):null;
+  const input=(taskTitle?field('描述（选填）'):editor).createEl('textarea',{attr:{
+   ...(taskTitle?{}:{placeholder:editorOnly?'写下待办或粘贴链接，也可拖入图片、文件、音频、视频…':'写下想法或粘贴链接，也可拖入图片、文件、音频…'}),
+   'aria-label':taskTitle?'描述（选填）':noun+'内容',rows:'3'}});
+  if(taskTitle){taskTitle.value=initial?.title??'';input.value=initial?.description??'';}
   input.style.width='100%';
   const links=editor.createDiv({cls:'ws-capture-links'});links.hidden=true;
   const previews=editor.createDiv({cls:'ws-capture-attachments',attr:{'aria-label':'待保存附件'}});previews.hidden=true;
@@ -222,13 +230,21 @@ module.exports = {
   }
   const attach=action('paperclip',editorOnly?'添加附件（图片、文件、音频、视频）':'添加图片、文件或音频');
   const record=action('mic','开始录音');
-  const button=actions.createEl('button',{text:'保存'+noun+' ↗',cls:'mod-cta ws-capture-save',attr:{type:'button'}});
+  const button=actions.createEl('button',{text:edit?'保存修改':'保存'+noun+' ↗',cls:'mod-cta ws-capture-save',attr:{type:'button'}});
   const status=editor.createDiv({cls:'ws-hint ws-capture-status',attr:{role:'status'}});
   const say=text=>{if(!disposed)status.setText(text);};
   const backupError=e=>{if(!disposed){draftStatus.setText('自动备份失败');say('草稿备份失败：'+e.message+'。请保留当前窗口，检查设备存储后重试，或移除未备份附件。');}};
   const backedUp=()=>{if(!disposed)draftStatus.setText('草稿已自动备份');};
   const backup=()=>journal?journal.checkpoint().then(()=>{backedUp();return true;}).catch(e=>{backupError(e);return false;}):Promise.resolve(false);
-  const hasDraft=()=>!!input.value.trim()||attachments.length>0;
+  const hasDraft=()=>attachments.length>0||(edit
+   ?taskTitle.value!==initial.title||input.value!==initial.description
+   :Boolean(input.value.trim()||taskTitle?.value.trim()));
+  const draftText=()=>{
+   if(!taskTitle)return input.value;
+   if(!hasDraft())return '';
+   return taskTitle.value&&!input.value?taskTitle.value:taskTitle.value+'\n'+input.value;
+  };
+  const focusInput=()=>((taskTitle&&!taskTitle.value.trim())?taskTitle:input).focus();
   ctx.registerBusyGuard?.(()=>saving||starting||stopping||!!recorder||hasDraft());
   async function loadRecent(){
    const token=++recentToken;
@@ -254,7 +270,7 @@ module.exports = {
   function showMode(next,focus=true){
    if(disposed)return;
    mode=next;editor.hidden=next!=='editor';recent.hidden=next!=='recent';
-   if(next==='editor'){drawAttachments();if(focus)input.focus();}else stopPreviews();
+   if(next==='editor'){drawAttachments();if(focus)focusInput();}else stopPreviews();
    updateControls();
   }
   async function returnRecent(){
@@ -283,6 +299,7 @@ module.exports = {
   function updateControls(){
    if(disposed)return;
    input.disabled=saving||loading||returning;picker.disabled=saving||loading||returning;attach.disabled=saving||loading||returning;
+   if(taskTitle)taskTitle.disabled=input.disabled;
    button.disabled=saving||loading||returning||starting||stopping||!!recorder;
    record.disabled=saving||loading||returning||starting||stopping;
    for(const remove of removers)remove.disabled=saving||loading||returning||!!recorder;
@@ -325,7 +342,7 @@ module.exports = {
     attachments.push(entry);
     if(journal)pending.push(journal.storeFile(entry).then(backedUp).catch(backupError));
    }
-   say(attachments.length?`已添加 ${attachments.length} 个附件，保存后写入收件箱`:'');drawAttachments();
+   say(attachments.length?`已添加 ${attachments.length} 个附件，保存后写入${taskTitle?'待办':'收件箱'}`:'');drawAttachments();
    await Promise.all(pending);
   }
   function drawLinks(){
@@ -341,20 +358,23 @@ module.exports = {
     }
     return value;
    };
-   const urls=new Set((input.value.match(/https?:\/\/[^\s<>"']+/gi)||[]).map(trimURL));
+   const urls=new Set(((taskTitle?taskTitle.value+'\n'+input.value:input.value).match(/https?:\/\/[^\s<>"']+/gi)||[]).map(trimURL));
    links.hidden=urls.size===0;
    for(const url of urls)links.createEl('a',{text:url,attr:{href:url,target:'_blank',rel:'noopener noreferrer',title:url}});
   }
   attach.onclick=()=>{if(!saving)picker.click();};
   picker.onchange=()=>{const pending=addFiles(picker.files);picker.value='';return pending;};
-  input.oninput=()=>{drawLinks();return backup();};
-  input.onpaste=e=>{
-   const files=e.clipboardData?.files;if(!files?.length||saving)return;
-   e.preventDefault();
-   const text=e.clipboardData.getData('text/plain');
-   if(text)input.setRangeText(text,input.selectionStart,input.selectionEnd,'end');
-   addFiles(files);drawLinks();backup();
-  };
+  for(const field of [input,...(taskTitle?[taskTitle]:[])]){
+   field.oninput=()=>{if(field===taskTitle)taskTitle.removeAttribute('aria-invalid');drawLinks();return backup();};
+   field.onpaste=e=>{
+    const files=e.clipboardData?.files;if(!files?.length||saving)return;
+    e.preventDefault();
+    const text=e.clipboardData.getData('text/plain');
+    if(text)field.setRangeText(text,field.selectionStart,field.selectionEnd,'end');
+    addFiles(files);drawLinks();backup();
+   };
+   field.onkeydown=e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();if(!button.disabled)button.click();}};
+  }
   body.ondragover=e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files')){e.preventDefault();body.addClass('is-dragging-files');}};
   body.ondragleave=()=>body.removeClass('is-dragging-files');
   body.ondrop=e=>{
@@ -468,7 +488,10 @@ module.exports = {
   button.onclick=async()=>{
    if(saving||loading||returning||starting||stopping||recorder||disposed)return;
    const text=input.value.trim(),pending=attachments.slice();
-   if(!text&&!pending.length){say('写下一点想法，或添加图片、文件、音频。');return;}
+   const fields=taskTitle?{title:taskTitle.value.trim(),description:input.value}:{text};
+   if(taskTitle&&!fields.title){taskTitle.setAttribute('aria-invalid','true');say('请输入待办标题。');taskTitle.focus();return;}
+   if(!taskTitle&&!text&&!pending.length){say('写下一点想法，或添加图片、文件、音频。');return;}
+   if(edit&&!hasDraft()){await composer.onSaved(edit.path);return;}
    saving=true;updateControls();drawAttachments();say('正在保存…');
    savingDone=new Promise(resolve=>{resolveSaving=resolve;});
    let savedPath=null;
@@ -483,23 +506,37 @@ module.exports = {
      }
      await journal.checkpoint();
     }
-    if(!text&&!pending.length){say('录音尚无完整片段，请重新录制。');return;}
+    if(!taskTitle&&!text&&!pending.length){say('录音尚无完整片段，请重新录制。');return;}
     const saveTime=journal?.saveTime??Date.now(),date=new Date(saveTime);
-    let target=journal?.targetPath||null,completed=false;
+    let target=edit?.path??journal?.targetPath??null,completed=false,editNote=null;
     // 已写入但调用方未收到成功时，先检查提交标记，再决定是否继续写附件。
-    if(target){
+    if(edit){
+     editNote=vault.getAbstractFileByPath(target);
+     if(!editNote||Array.isArray(editNote.children))throw new Error('原待办笔记暂时不可用');
+     const current=await vault.read(editNote);
+     completed=journal?.committed(current)??false;
+     if(!completed)edit.update(current,fields);
+    }else if(target&&journal){
      const committed=await captureFiles.findCommittedPath(vault,config,journal.ids,[target]);
      if(committed){target=committed;completed=true;}
     }
-    const contentFor=links=>composer.formatContent?composer.formatContent({date,text,links,markers:journal?journal.markers():''}):'\n## '+date.toLocaleString('zh-CN')+'\n\n'+(journal?journal.markers()+'\n\n':'')+[...(text?[text]:[]),...links].join('\n\n')+'\n';
-    let content=contentFor([]);
+    const contentFor=links=>composer.formatContent?composer.formatContent({date,...fields,links,markers:journal?journal.markers():''}):'\n## '+date.toLocaleString('zh-CN')+'\n\n'+(journal?journal.markers()+'\n\n':'')+[...(text?[text]:[]),...links].join('\n\n')+'\n';
+    let content=edit?'':contentFor([]);
     if(!completed&&journal)await journal.setTarget(target,saveTime);
     for(let attempt=0;!completed&&attempt<100;attempt++){
-     target=await captureFiles.selectTargetPath(vault,config,date,content,target,noteHeader);
+     if(!edit)target=await captureFiles.selectTargetPath(vault,config,date,content,target,noteHeader);
      if(journal)await journal.setTarget(target,saveTime);
      const parts=[];
      for(const entry of pending)parts.push(await attachmentLink(entry,target));
      if(journal)await journal.checkpoint();
+     if(edit){
+      await vault.process(editNote,old=>{
+       if(vault.getAbstractFileByPath(target)!==editNote)throw new Error('原待办笔记位置已改变');
+       if(journal?.committed(old))return old;
+       return edit.update(old,{...fields,links:parts,markers:journal?.markers()});
+      });
+      completed=true;break;
+     }
      content=contentFor(parts);
      const actual=await captureFiles.selectTargetPath(vault,config,date,content,target,noteHeader);
      if(actual!==target){target=actual;continue;}
@@ -521,7 +558,7 @@ module.exports = {
      }catch(e){if(e.code!=='CAPTURE_ROLLOVER')throw e;}
     }
     if(!completed)throw new Error('灵感文件持续变化，自动续卷重试已达上限，请稍后保存');
-    pending.forEach(release);attachments=[];input.value='';
+    pending.forEach(release);attachments=[];input.value=initial?.description??'';if(taskTitle)taskTitle.value=initial?.title??'';
     if(journal)await journal.clear();
     savedPath=target;
     if(!disposed){recentCache.delete(target);draftStatus.setText('');drawLinks();drawAttachments();say('已保存到 '+target);if(!editorOnly){showMode('recent');await loadRecent();}}
@@ -531,10 +568,10 @@ module.exports = {
     try{await composer.onSaved(savedPath);}catch(e){say('已保存到 '+savedPath+'，后续操作失败：'+e.message);}
    }
   };
-  input.onkeydown=e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();if(!button.disabled)button.click();}};
   const controller={
-   focus(){if(!disposed)input.focus();},
-   suspend(){
+   focus(){if(!disposed)focusInput();},
+   suspend(removeTask){
+    if(removeTask&&(disposed||loading||saving||returning))return Promise.reject(new Error('待办编辑器正忙，请稍后重试。'));
     if(disposed)return Promise.resolve();
     if(suspending)return suspending;
     returning=true;startToken++;updateControls();
@@ -543,7 +580,16 @@ module.exports = {
      if(starting)await startingDone;
      if(recorder){stopRecording();await recordingDone;}
      if(saving)await savingDone;
-     if(disposed)return;
+     if(disposed){
+      if(removeTask)throw new Error('待办编辑器已关闭。');
+      return;
+     }
+     if(removeTask){
+      await removeTask();
+      initialized=false;
+      await journal?.clear();
+      return;
+     }
      // 返回编辑器时复用原控件；仅暂停播放，移除和卸载才释放媒体源。
      for(const player of players)player.pause();
      if(hasDraft()&&(!journal||!await backup())){
@@ -559,7 +605,7 @@ module.exports = {
    disposed=true;startToken++;
    recentToken++;
    stopRecording();stopPreviews();attachments.forEach(release);
-   return journal?journal.close(Promise.all([initializationDone,recordingDone,savingDone]),()=>initialized).catch(backupError):undefined;
+   return journal?journal.close(Promise.allSettled([initializationDone,recordingDone,savingDone,suspending]),()=>initialized).catch(backupError):undefined;
   });
   if(!editorOnly)for(const event of ['create','modify','delete','rename']){
    const ref=vault.on(event,(file,oldPath)=>{
@@ -573,16 +619,18 @@ module.exports = {
   }
   updateControls();
   try{
-   journal=await openCaptureDraft(ctx,()=>({text:input.value,attachments}),config);
+   journal=await openCaptureDraft(ctx,()=>({text:draftText(),attachments}),config);
    if(disposed){await journal.close(undefined,false);return controller;}
-   input.value=journal.recovered.text;
+   if(taskTitle){
+    if(journal.recovered.text){const [title,...details]=journal.recovered.text.split(/\r?\n/);taskTitle.value=title;input.value=details.join('\n');}
+   }else input.value=journal.recovered.text;
    attachments=journal.recovered.attachments.map(a=>({...a,file:{name:a.name,type:a.type},url:null}));
    for(const entry of attachments.slice()){
     if(entry.mode==='chunks'&&!await journal.materialize(entry))attachments=attachments.filter(a=>a!==entry);
     if(disposed)return controller;
     await preview(entry);
    }
-   if(input.value||attachments.length){await journal.checkpoint();backedUp();say('已恢复上次未保存的草稿。');}
+   if(taskTitle?hasDraft():input.value||attachments.length){await journal.checkpoint();backedUp();say('已恢复上次未保存的草稿。');}
    drawLinks();drawAttachments();
    initialized=true;
   }catch(e){backupError(e);}

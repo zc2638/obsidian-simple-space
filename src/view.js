@@ -3,7 +3,7 @@ import welcome from './cards/welcome.js';
 import capture from './cards/capture.cjs';
 import {linksCard,tasksCard,recentCard,statsCard} from './cards/basic.js';
 import {CARD_DEFINITIONS} from './core/model.js';
-import {CardSettingsModal,ImportModal,ExportModal} from './modals.js';
+import {CardSettingsModal,DeleteTaskModal,ImportModal,ExportModal} from './modals.js';
 
 export const VIEW_TYPE='simple-space-workspace';
 const renderers={welcome,capture,links:linksCard,tasks:tasksCard,recent:recentCard,stats:statsCard};
@@ -57,6 +57,7 @@ class CardHost{
    registerCleanup:fn=>this.cleanups.push(fn),registerBusyGuard:fn=>this.guards.push(fn),registerDataRefresh:fn=>this.refreshers.push(fn),
    registerInterval:(fn,ms)=>{const id=doc.defaultView.setInterval(fn,ms);this.cleanups.push(()=>doc.defaultView.clearInterval(id));},
    openPath:(path,options)=>this.plugin.openPath(path,options),
+   createDeleteTaskModal:(title,path,remove)=>new DeleteTaskModal(this.view.app,title,path,remove),
    addHeaderAction:(icon,label,callback)=>{const button=this.actions.createEl('button',{cls:'hp-card-action clickable-icon',attr:{type:'button','aria-label':label,title:label}});setIcon(button,icon);button.onclick=callback;return button;}
   };
   try{await renderers[card.type].render(this.body,ctx);}catch(error){if(ctx.isAlive()){this.body.createDiv({cls:'desk-status',text:'卡片加载失败：'+error.message});this.plugin.showError(error);}}

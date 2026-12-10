@@ -83,7 +83,7 @@ test('年季度和每日文件来源按显式模式收集并排除无效日期',
 });
 
 test('任务详情未闭合代码块不吞掉下一次提交，根级代码块继续忽略示例任务',()=>{
- const text=formatTaskEntry({text:'前一项\n```js\nconsole.log(1)'})+formatTaskEntry({text:'后一项',markers:'<!-- workspace-capture:b -->'});
+ const text=formatTaskEntry({title:'前一项',description:'```js\nconsole.log(1)'})+formatTaskEntry({title:'后一项',markers:'<!-- workspace-capture:b -->'});
  const tasks=parseTasks(text,'a.md');
  assert.deepEqual(tasks.map(task=>task.text),['前一项','后一项']);
  assert.equal(tasks[0].detail,'```js\nconsole.log(1)');
@@ -108,4 +108,50 @@ test('未闭合引用围栏在退出其引用层后不再隐藏外部任务',()=
 test('任务详情中的更深引用围栏不隐藏退回父引用层的子任务',()=>{
  const nested='> - [ ] 父任务\n>   > ```md\n>   > 示例\n>   - [ ] 子任务';
  assert.deepEqual(parseTasks(nested,'a.md').map(task=>task.text),['父任务','子任务']);
+});
+
+test('编辑引用任务后保留状态、块引用、既有附件和后续任务，拒绝覆盖同步更新的描述',async()=>{
+ const {taskEditFields,updateTaskContent}=await import('../src/core/tasks.js');
+ assert.equal(typeof updateTaskContent,'function');
+ const text='前文\r\n> 1. [ ] 原标题 ^item\r\n>    原描述\n>    ![[旧图.png]]\r\n>    - [ ] 子任务\n\n# 后文';
+ const task=parseTasks(text,'a.md')[0];
+ const fields=taskEditFields(task);
+ assert.deepEqual(fields,{title:'原标题',description:'原描述',links:['![[旧图.png]]']});
+ const current=text.replace('[ ] 原标题','[x] 原标题');
+ const updated=updateTaskContent(current,task,{title:'新标题',description:'',links:['![[新图.png]]']});
+ assert.equal(updated,'前文\r\n> 1. [x] 新标题 ^item\r\n>    ![[旧图.png]]\r\n>    ![[新图.png]]\r\n>    - [ ] 子任务\n\n# 后文');
+ assert.deepEqual(parseTasks(updated,'a.md').map(item=>item.status),['done','todo']);
+ assert.throws(()=>updateTaskContent(text.replace('原描述','同步描述'),task,{title:'新标题',description:'其他描述'}),/修改/);
+ const doing=text.replace('^item','^item <!-- desk:doing -->');
+ assert.equal(updateTaskContent(doing,task,{title:'改名',description:'原描述'}).split(/\r?\n/)[1],'> 1. [ ] 改名 <!-- desk:doing --> ^item');
+ assert.match(changeTaskStatus(updated,parseTasks(updated,'a.md')[0],'doing'),/> 1\. \[ \] 新标题 <!-- desk:doing --> \^item\r\n/);
+});
+
+test('相同待办发生行移动或减少时拒绝猜测编辑对象',async()=>{
+ const {updateTaskContent}=await import('../src/core/tasks.js');
+ const text='- [ ] 相同\n- [ ] 相同\n',task=parseTasks(text,'a.md')[0],fields={title:'改名'};
+ assert.equal(updateTaskContent(text,task,fields,[0,1]),'- [ ] 改名\n- [ ] 相同\n');
+ assert.throws(()=>updateTaskContent('# 前文\n'+text,task,fields,[0,1]),/重复/);
+ assert.throws(()=>updateTaskContent('- [ ] 相同\n',task,fields,[0,1]),/重复/);
+});
+
+test('删除待办只移除目标复选框和详情，保留分隔、子任务和其他正文',async()=>{
+ const {removeTaskContent}=await import('../src/core/tasks.js');
+ assert.equal(typeof removeTaskContent,'function');
+ const note='# 项目\r\n\r\n- [x] 待删除\r\n  描述\n  ![[图.png]]\r\n\r\n  - [ ] 子任务\n    子任务说明\r\n- [ ] 另一任务\r\n# 后文';
+ const task=parseTasks(note,'a.md')[0];
+ const result=removeTaskContent(note,task);
+ assert.equal(result,'# 项目\r\n\r\n\r\n  - [ ] 子任务\n    子任务说明\r\n- [ ] 另一任务\r\n# 后文');
+ assert.deepEqual(parseTasks(result,'a.md').map(item=>item.text),['子任务','另一任务']);
+ assert.equal(removeTaskContent('- [ ] 最后一条',parseTasks('- [ ] 最后一条','a.md')[0]),'');
+});
+
+test('删除待办前重新核对笔记内容，拒绝删除被同步修改或无法确定的目标',async()=>{
+ const {removeTaskContent}=await import('../src/core/tasks.js');
+ assert.equal(typeof removeTaskContent,'function');
+ const note='- [ ] 目标\n  原说明\n- [ ] 其他\n';
+ const task=parseTasks(note,'a.md')[0];
+ assert.equal(removeTaskContent('# 新标题\n'+note,task),'# 新标题\n- [ ] 其他\n');
+ assert.throws(()=>removeTaskContent(note.replace('原说明','同步说明'),task),/修改/);
+ assert.throws(()=>removeTaskContent('- [ ] 目标\n  原说明\n'+note,task),/重复/);
 });

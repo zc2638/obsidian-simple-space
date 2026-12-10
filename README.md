@@ -33,9 +33,11 @@ Removing a card only removes its display. Associated notes and attachments remai
 
 Both capture and task cards use a single file by default. Their default folders are `Simple Space/即时灵感` and `Simple Space/待办任务`. Choose a custom folder, including `.` for the vault root, in card settings. Missing folders are created when content is first saved.
 
-Storage can be split by year, quarter, month, day, or kept in a single file. Optional size rollover defaults to 1024 KB of Markdown text; separate attachments do not count toward that limit. Attachments stay under the configured folder, grouped by the destination note name. A capture or task is kept intact when a new volume is needed.
+Storage can be split by year, quarter, month, day, or kept in a single file. Optional size rollover defaults to 1024 KB of Markdown text, excluding separate attachments. Each note has its own `附件/<note name>/` folder next to it. A new capture or task is kept intact when a new volume is needed.
 
-Tasks use standard Markdown checkboxes. In-progress tasks use an additional `<!-- desk:doing -->` marker. Changing task status updates the original checkbox line while preserving details and attachment links.
+Tasks require a title and accept an optional description. Select a task title on the board to edit it and add attachments. Saving updates the task in its original note, preserves its status, and files new attachments with that note. Tasks use standard Markdown checkboxes. In-progress tasks use an additional `<!-- desk:doing -->` marker. Changing task status updates the original checkbox line while preserving details and attachment links.
+
+To delete a task, open it on the board, select **删除**, and confirm. This removes the task, its description, and its attachment links from the original note. Attachment files stay in the vault.
 
 Microphone access is requested when recording starts. You can also upload existing audio, video, and system screen recordings. The plugin does not directly record the screen. Pending text and media are backed up on the current device using IndexedDB, including recoverable recording chunks. This reduces loss after an unexpected close, but recovery depends on browser storage availability and successfully persisted chunks. Device drafts are not synced as vault files.
 
